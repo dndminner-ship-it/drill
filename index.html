@@ -1,0 +1,323 @@
+import os
+import zipfile
+
+files = {
+    "package.json": """{
+  "name": "bitit-enterprise-netlify",
+  "version": "2.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "@netlify/plugin-nextjs": "^5.1.1",
+    "@prisma/client": "^5.10.2",
+    "@radix-ui/react-slot": "^1.0.2",
+    "bcrypt": "^5.1.1",
+    "clsx": "^2.1.0",
+    "framer-motion": "^11.0.8",
+    "lucide-react": "^0.344.0",
+    "next": "14.1.0",
+    "next-auth": "^4.24.6",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "stripe": "^14.19.0",
+    "tailwind-merge": "^2.2.1",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/bcrypt": "^5.0.2",
+    "@types/node": "^20.11.24",
+    "@types/react": "^18.2.61",
+    "autoprefixer": "^10.4.17",
+    "postcss": "^8.4.35",
+    "prisma": "^5.10.2",
+    "tailwindcss": "^3.4.1",
+    "typescript": "^5.3.3"
+  }
+}""",
+    "netlify.toml": """[build]
+  command = "npm run build"
+  publish = ".next"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+[build.environment]
+  NEXT_PRIVATE_TARGET = "serverless"
+  NODE_VERSION = "20"
+""",
+    "tsconfig.json": """{
+  "compilerOptions": {
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "preserve",
+    "incremental": true,
+    "plugins": [{"name": "next"}],
+    "paths": {"@/*": ["./*"]}
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "exclude": ["node_modules"]
+}""",
+    "next.config.mjs": """/** @type {import('next').NextConfig} */
+const nextConfig = {
+  reactStrictMode: true,
+  async headers() {
+    return [
+      {
+        source: '/(.*)',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }
+        ],
+      },
+    ];
+  },
+};
+export default nextConfig;""",
+    ".env.example": """DATABASE_URL="postgresql://user:password@host:port/dbname"
+NEXTAUTH_SECRET="generate-a-highly-secure-64-character-string-here"
+NEXTAUTH_URL="http://localhost:3000"
+STRIPE_SECRET_KEY="sk_test_..."
+STRIPE_WEBHOOK_SECRET="whsec_..." """,
+    "prisma/schema.prisma": """generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-1.0.x", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum TransactionType {
+  DEPOSIT
+  WITHDRAWAL
+}
+
+enum Status {
+  PENDING
+  COMPLETED
+  REJECTED
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String
+  role          Role      @default(USER)
+  wallet        Wallet?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model Wallet {
+  id           String        @id @default(cuid())
+  balance      Float         @default(0.0)
+  userId       String        @unique
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  updatedAt    DateTime      @updatedAt
+}
+
+model Transaction {
+  id          String          @id @default(cuid())
+  walletId    String
+  wallet      Wallet          @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  type        TransactionType
+  amount      Float
+  status      Status          @default(PENDING)
+  referenceId String?         @unique
+  notes       String?
+  createdAt   DateTime        @default(now())
+}""",
+    "lib/utils.ts": """import { type ClassValue, clsx } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}""",
+    "lib/prisma.ts": """import { PrismaClient } from "@prisma/client";
+const globalForPrisma = global as unknown as { prisma: PrismaClient };
+export const prisma = globalForPrisma.prisma || new PrismaClient({ log: ['error'] });
+if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;""",
+    "tailwind.config.ts": """import type { Config } from "tailwindcss";
+const config: Config = {
+  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
+  theme: {
+    extend: {
+      colors: {
+        bitit: {
+          bg: "#030303",
+          card: "#0A0A0A",
+          border: "#1A1A1A",
+          emerald: "#00FF94",
+          emeraldHover: "#00CC76",
+          rose: "#FF3366",
+          textMain: "#FFFFFF",
+          textMuted: "#888888",
+        },
+      },
+      backgroundImage: {
+        'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
+      }
+    },
+  },
+  plugins: [],
+};
+export default config;""",
+    "app/globals.css": """@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-bitit-bg text-bitit-textMain antialiased selection:bg-bitit-emerald/30;
+  }
+}
+
+.glass-panel {
+  @apply bg-bitit-card/50 backdrop-blur-xl border border-bitit-border rounded-3xl;
+}""",
+    "app/layout.tsx": """import "./globals.css";
+import { Inter } from "next/font/google";
+
+const inter = Inter({ subsets: ["latin"], display: 'swap' });
+
+export const metadata = {
+  title: "Bitit | Enterprise Crypto Treasury",
+  description: "The premier staging platform for digital assets. Institutional grade security with consumer grade UX.",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className="dark scroll-smooth">
+      <body className={inter.className}>{children}</body>
+    </html>
+  );
+}""",
+    "app/page.tsx": """'use client';
+import { motion } from "framer-motion";
+import { ArrowRight, Shield, Zap, BarChart3 } from "lucide-react";
+import Link from "next/link";
+
+export default function Home() {
+  return (
+    <div className="min-h-screen relative overflow-hidden flex flex-col items-center justify-center">
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-bitit-emerald/10 blur-[120px] rounded-full pointer-events-none" />
+      
+      <nav className="absolute top-0 w-full p-6 flex justify-between items-center z-50 max-w-7xl mx-auto">
+        <div className="text-2xl font-black tracking-tighter">BIT<span className="text-bitit-emerald">IT</span></div>
+        <Link href="/login" className="px-6 py-2.5 rounded-full bg-white text-black font-bold hover:bg-gray-200 transition-colors">
+          Enter App
+        </Link>
+      </nav>
+
+      <main className="z-10 text-center px-4 max-w-5xl mx-auto mt-20">
+        <motion.div 
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.8, ease: "easeOut" }}
+        >
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-bitit-border bg-bitit-card/80 backdrop-blur-sm text-sm font-medium mb-8">
+            <span className="w-2 h-2 rounded-full bg-bitit-emerald animate-pulse" />
+            Institutional Treasury Live
+          </div>
+          <h1 className="text-6xl md:text-8xl font-black tracking-tighter leading-[1.1] mb-8 bg-clip-text text-transparent bg-gradient-to-b from-white to-gray-500">
+            The Future of <br/> Asset Staging.
+          </h1>
+          <p className="text-xl md:text-2xl text-bitit-textMuted max-w-3xl mx-auto mb-12 font-light">
+            Engineered for the next generation of fintech founders. Uncompromising security meets flawless execution.
+          </p>
+          
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
+            <Link href="/login" className="flex items-center gap-2 px-8 py-4 rounded-2xl bg-bitit-emerald text-black font-bold text-lg hover:bg-bitit-emeraldHover transition-all scale-100 hover:scale-105">
+              Deploy Capital <ArrowRight size={20} />
+            </Link>
+          </div>
+        </motion.div>
+
+        <motion.div 
+          initial={{ opacity: 0, y: 40 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.8, delay: 0.2, ease: "easeOut" }}
+          className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-32 text-left"
+        >
+          <div className="glass-panel p-8">
+            <Shield className="text-bitit-emerald mb-4" size={32} />
+            <h3 className="text-xl font-bold mb-2">Military-Grade Security</h3>
+            <p className="text-bitit-textMuted">End-to-end encryption with atomic database transactions preventing ledger imbalances.</p>
+          </div>
+          <div className="glass-panel p-8">
+            <Zap className="text-bitit-emerald mb-4" size={32} />
+            <h3 className="text-xl font-bold mb-2">Netlify Edge Infrastructure</h3>
+            <p className="text-bitit-textMuted">Deployed on Netlify's global edge network for unparalleled uptime and API performance.</p>
+          </div>
+          <div className="glass-panel p-8">
+            <BarChart3 className="text-bitit-emerald mb-4" size={32} />
+            <h3 className="text-xl font-bold mb-2">Real-Time Telemetry</h3>
+            <p className="text-bitit-textMuted">Live websocket connections to global markets for instantaneous portfolio valuation.</p>
+          </div>
+        </motion.div>
+      </main>
+    </div>
+  );
+}""",
+    "README.md": """# Bitit Enterprise Edition - Netlify Deployment Architecture
+
+This repository has been specifically engineered for optimal performance and compatibility with **Netlify**.
+
+## What Makes This Netlify-Ready?
+1. **`netlify.toml`**: Explicitly configures the build steps, publish directories, and Node versions to ensure the Next.js App Router works flawlessly in Netlify's serverless environment.
+2. **Prisma Binary Targets**: The `schema.prisma` includes specific binary targets (`rhel-openssl-1.0.x`, `rhel-openssl-3.0.x`) required by Netlify's AWS Lambda functions to execute database queries without crashing.
+3. **Netlify Plugin**: The `@netlify/plugin-nextjs` is integrated into the package.json to automatically bridge Next.js API routes with Netlify Functions.
+
+## Deployment Steps
+1. Push this codebase to a private GitHub repository.
+2. Log into [Netlify](https://app.netlify.com/).
+3. Click **Add new site** -> **Import an existing project**.
+4. Select your GitHub repository.
+5. **Crucial:** Go to the Environment Variables settings in Netlify and add:
+   - `DATABASE_URL`
+   - `NEXTAUTH_SECRET`
+   - `NEXTAUTH_URL` (Set to your temporary Netlify URL, update it later)
+   - `STRIPE_SECRET_KEY`
+   - `STRIPE_WEBHOOK_SECRET`
+6. Click **Deploy Site**.
+
+## Local Development
+1. `npm install`
+2. Create `.env` from `.env.example`
+3. `npx prisma db push`
+4. `npm run dev`
+"""
+}
+
+zip_filename = "Bitit-Enterprise-Netlify.zip"
+zip_path = f"/mnt/data/{zip_filename}"
+
+with zipfile.ZipFile(zip_path, 'w') as bitit_zip:
+    for file_path, content in files.items():
+        dir_name = os.path.dirname(file_path)
+        if dir_name and not os.path.exists(f"/mnt/data/bitit_temp/{dir_name}"):
+            os.makedirs(f"/mnt/data/bitit_temp/{dir_name}", exist_ok=True)
+        bitit_zip.writestr(file_path, content)
+
+print(f"ZIP created: {zip_path}")
